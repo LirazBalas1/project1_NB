@@ -3,59 +3,96 @@
 A Vector Signal Analyzer for AD9361 work, organized into nine independent
 modules ("agents"). Each owns one concern, exposes a small public API, and
 talks to the others only through a shared data contract: the `IQSignal`
-struct.
+struct (and, for measurements, the `spec` struct).
 
 ## Data contract: `IQSignal`
 
 Created by `vsa_app.util.IQSignal(iq, fs, ...)`.
 
-| Field    | Type                | Notes                                                      |
-| -------- | ------------------- | ---------------------------------------------------------- |
-| `iq`     | complex column vec  | Normalized to `[-1, 1]` full-scale                         |
-| `fs`     | positive scalar     | Sample rate in Hz                                          |
-| `fc`     | scalar              | Center frequency in Hz; `NaN` for baseband                 |
-| `source` | char                | File path or `'synthetic'`                                 |
+| Field    | Type                | Notes                                                       |
+| -------- | ------------------- | ----------------------------------------------------------- |
+| `iq`     | complex column vec  | Normalized to `[-1, 1]` full-scale                          |
+| `fs`     | positive scalar     | Sample rate in Hz                                           |
+| `fc`     | scalar              | Center frequency in Hz; `NaN` for baseband                  |
+| `source` | char                | File path or `'synthetic'`                                  |
 | `bits`   | scalar              | Original sample width (8/12/14/16/24/32) or `NaN` for float |
-| `meta`   | struct              | Format-specific provenance (header info, scaling, etc.)    |
+| `meta`   | struct              | Format-specific provenance                                  |
 
-All downstream agents consume `IQSignal` and never touch the raw file
-themselves.
+## Data contract: `spec`
+
+Produced by `vsa_app.dsp.spectrum` / `vsa_app.dsp.computePSD`.
+
+| Field        | Notes                                              |
+| ------------ | -------------------------------------------------- |
+| `f`          | frequency vector [Hz] (centered around 0 by default) |
+| `P`          | power vector in `units`                            |
+| `units`      | `'dBFS' \| 'dBFS/Hz' \| 'dBm' \| 'dBm/Hz' \| 'lin_PS' \| 'lin_PSD'` |
+| `nfft`       | FFT length used                                    |
+| `window`     | window name                                        |
+| `enbw_bins`  | window's ENBW in bins                              |
+| `enbw_hz`    | ENBW in Hz (for measurement RBW correction)        |
+| `rbw_hz`     | alias of `enbw_hz`                                 |
+| `fs`, `fc`   | passthrough                                        |
+
+Measurements always consume `spec` rather than re-FFT'ing the IQ.
 
 ## Module layout
 
 ```
 +vsa_app/
-  +importers/      I/Q file loading             (THIS ITERATION)
-  +dsp/            FFT, PSD, spectrogram        (api stubs)
-  +measurements/   Markers, channel power, OBW  (api stubs)
-  +modulation/     EVM/MER for QAM/PSK          (api stubs)
-  +rfic/           AD9361-specific measurements (api stubs)
-  +gui/            App Designer UI              (api stubs)
-  +util/           Shared helpers (IQSignal)
-tests/             matlab.unittest classes
-scripts/           CLI entry points
-docs/              Module guides
-sample_data/       Generated fixtures
+  +importers/     loadIQ, loadIQStream, previewIQ, detectFormat (CSV/TXT/MAT/BIN/HEX)
+  +dsp/           spectrum, computePSD (Welch), spectrogram, window factory
+  +measurements/  peakSearch, channelPower, obw, acpr, sfdr, thd
+  +modulation/    demod (BPSK/QPSK/8PSK/16/64/256-QAM), evm, referenceConstellation
+  +rfic/          dcOffset, loLeakage, iqImbalance, imageRejection, gainCompression
+  +gui/           VSAApp (programmatic uifigure)
+  +util/          IQSignal, Tier, units
+tests/            DSPTests, MeasurementsTests, ModulationTests, RFICTests,
+                  StreamingTests, TierTests, ImporterTests, +fixtures/
+scripts/          run_importer, run_tests, run_demo
+docs/             ARCHITECTURE, IMPORT_GUIDE, UNITS, MEASUREMENTS, MODULATION,
+                  AD9361_NOTES, TIERS, CONSTRAINTS
 ```
 
 ## The nine agents
 
-1. **Architecture** — owns this document and the `IQSignal` contract.
-2. **Importers** — `loadIQ`, `previewIQ`, `detectFormat`. Implemented now.
-3. **DSP/Spectrum** — `computePSD`, `spectrum`, `spectrogram`.
-4. **Measurements** — `peakSearch`, `channelPower`, `obw`, `acpr`, `sfdr`, `thd`.
-5. **Modulation** — `demod(signal, scheme, opts)` returning EVM/MER/CFO.
-6. **RFIC** — `loLeakage`, `iqImbalance`, `dcOffset`, `imageRejection`,
-   `gainCompression`. AD9361-aware.
-7. **GUI** — `VSAApp.mlapp`. Calls into the modules; no DSP code of its own.
-8. **Tests** — `matlab.unittest` classes plus the synthetic-fixture generator
-   in `tests/+fixtures/generate.m`.
-9. **Documentation** — `docs/ARCHITECTURE.md` (this file), `docs/IMPORT_GUIDE.md`,
-   plus future `UNITS.md`, `MEASUREMENTS.md`, `AD9361_NOTES.md`.
+1. **Architecture** — `IQSignal` + `spec` contracts; this document.
+2. **Importers** — `loadIQ` (one-shot), `loadIQStream` (chunked), `previewIQ`.
+3. **DSP/Spectrum** — windowed FFT (`spectrum`), Welch PSD (`computePSD`),
+   STFT (`spectrogram`); window factory with proper CG/NG/ENBW.
+4. **Measurements** — peakSearch, channelPower, obw, acpr, sfdr, thd —
+   all built on `spec`, all ENBW-corrected.
+5. **Modulation** — generic QAM/PSK demod + EVM/MER/CFO. No standard-
+   specific demods (per `CONSTRAINTS.md`).
+6. **RFIC** — AD9361-specific impairment measurements: DC offset, LO
+   leakage, IQ gain/phase imbalance, image rejection, gain compression.
+7. **GUI** — `VSAApp` programmatic uifigure with five tabs.
+8. **Tests** — `matlab.unittest` per agent, with synthetic fixtures
+   (CW, two-tone, QPSK/QAM, impaired tone) — every measurement has
+   ground truth.
+9. **Documentation** — `docs/`, including unit conventions and project
+   constraints.
 
 ## Why this split
 
-Each agent can be implemented in a separate Codex Cloud task without
-stepping on the others. The contract is the `IQSignal` struct plus the
-result types each agent emits — keep those stable and the modules are
-independently buildable.
+Each agent can be implemented (or extended) in a separate Codex/Claude
+task without stepping on the others. The contracts are stable; the modules
+are independently buildable and testable.
+
+## Pipeline
+
+```
+file → loadIQ → IQSignal
+                 ↓
+           +dsp.spectrum / computePSD → spec
+                 ↓
+       +measurements (peak, channel, OBW, ACPR, SFDR, THD)
+                 ↓
+                                  IQSignal → +modulation.demod
+                                  IQSignal → +rfic.* (calibration captures)
+```
+
+## Project constraints
+
+See `CONSTRAINTS.md` — short version: not a Keysight clone, no placeholder
+measurements, streaming for high-rate, dBm only with calibration.

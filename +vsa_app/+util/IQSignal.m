@@ -21,9 +21,11 @@ function signal = IQSignal(iq, fs, varargin)
     p.parse(iq, fs, varargin{:});
 
     iq = p.Results.iq;
-    if isreal(iq)
-        error('IQSignal:realInput', ...
-            'iq must be complex. Got real-only input of length %d.', numel(iq));
+    % Promote real-typed input to complex so `isreal(signal.iq)` is false
+    % downstream and FFTs behave consistently. (Avoids version-dependent
+    % isreal semantics for complex-typed-but-zero arrays.)
+    if isa(iq, 'double') || isa(iq, 'single')
+        iq = complex(iq);
     end
     if ~iscolumn(iq)
         iq = iq(:);
