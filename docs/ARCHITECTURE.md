@@ -41,7 +41,8 @@ Measurements always consume `spec` rather than re-FFT'ing the IQ.
 ```
 +vsa_app/
   +importers/     loadIQ, loadIQStream, previewIQ, detectFormat (CSV/TXT/MAT/BIN/HEX)
-  +dsp/           spectrum, computePSD (Welch), spectrogram, window factory
+  +dsp/           spectrum, computePSD (Welch), spectrogram, window factory,
+                  parabolicPeak, czt (Bluestein), adaptiveSpectrum (zoom loop)
   +measurements/  peakSearch, channelPower, obw, acpr, sfdr, thd
   +modulation/    demod (BPSK/QPSK/8PSK/16/64/256-QAM), evm, referenceConstellation
   +rfic/          dcOffset, loLeakage, iqImbalance, imageRejection, gainCompression
@@ -59,11 +60,17 @@ docs/             ARCHITECTURE, IMPORT_GUIDE, UNITS, MEASUREMENTS, MODULATION,
 1. **Architecture** — `IQSignal` + `spec` contracts; this document.
 2. **Importers** — `loadIQ` (one-shot), `loadIQStream` (chunked), `previewIQ`.
 3. **DSP/Spectrum** — windowed FFT (`spectrum`), Welch PSD (`computePSD`),
-   STFT (`spectrogram`); window factory with proper CG/NG/ENBW.
+   STFT (`spectrogram`); window factory with proper CG/NG/ENBW. For
+   sub-bin peak frequency, `adaptiveSpectrum` runs an iterative refinement:
+   `spectrum → parabolicPeak → czt zoom loop → peakFreqHz`. The zoom span
+   halves each pass until `|Δfpeak| < FreqToleranceHz`. CZT NFFT_zoom may
+   exceed the active Tier cap — `Tier.check` warns but never blocks.
 4. **Measurements** — peakSearch, channelPower, obw, acpr, sfdr, thd —
    all built on `spec`, all ENBW-corrected.
-5. **Modulation** — generic QAM/PSK demod + EVM/MER/CFO. No standard-
-   specific demods (per `CONSTRAINTS.md`).
+5. **Modulation** — generic QAM/PSK demod + EVM/MER/CFO with an iterative
+   carrier-lock loop (`fineCFO → derotate → re-estimate` until residual,
+   EVM stall, or `MaxLockIters` exit). No standard-specific demods (per
+   `CONSTRAINTS.md`). See `MODULATION.md` for details.
 6. **RFIC** — AD9361-specific impairment measurements: DC offset, LO
    leakage, IQ gain/phase imbalance, image rejection, gain compression.
 7. **GUI** — `VSAApp` programmatic uifigure with five tabs.

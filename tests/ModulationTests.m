@@ -56,6 +56,47 @@ classdef ModulationTests < matlab.unittest.TestCase
             testCase.verifyEqual(r.evm_rms_pct, 1.78, 'AbsTol', 0.6);
         end
 
+        function testQPSK_FineCFO_SubBinAccuracy(testCase)
+            % Non-bin CFO. Old single-shot coarseCFO is bin-quantized at
+            % Fs/(N*M) ≈ 1e6/(8192*4) = 30 Hz; with the iterative lock and
+            % parabolic interp we expect well below 1 Hz.
+            cfoTrue = 1234.567;
+            signal = fixtures.qpskSignal(1e6, 8192, 30, cfoTrue);
+            r = vsa_app.modulation.demod(signal, 'QPSK', ...
+                struct('CorrectCFO', true, 'MaxLockIters', 50));
+            testCase.verifyEqual(abs(r.cfo_hz), cfoTrue, 'AbsTol', 1.0);
+        end
+
+        function testLockCarrier_Converges_5kHz(testCase)
+            signal = fixtures.qpskSignal(1e6, 8192, 25, 5e3);
+            r = vsa_app.modulation.demod(signal, 'QPSK', ...
+                struct('CorrectCFO', true, 'MaxLockIters', 50));
+            testCase.verifyTrue(r.lock_converged);
+            testCase.verifyLessThanOrEqual(r.lock_iterations, 50);
+            testCase.verifyLessThan(abs(r.cfo_residual_hz), 5);
+            testCase.verifyLessThan(r.evm_rms_pct, 7);
+        end
+
+        function testLockCarrier_NoOscillationAtZeroCFO(testCase)
+            signal = fixtures.qpskSignal(1e6, 8192, 30, 0);
+            r = vsa_app.modulation.demod(signal, 'QPSK', ...
+                struct('CorrectCFO', true, 'MaxLockIters', 50));
+            % With near-zero CFO, the loop should bail out well before MaxIters.
+            testCase.verifyLessThanOrEqual(r.lock_iterations, 10);
+            testCase.verifyTrue(r.lock_converged);
+        end
+
+        function testBackwardsCompat_NoCFOFlag(testCase)
+            % CorrectCFO=false → no lock loop runs, but new fields still
+            % exist (NaN / 0 / false / []).
+            signal = fixtures.qpskSignal(1e6, 4096, 25, 0);
+            r = vsa_app.modulation.demod(signal, 'QPSK', ...
+                struct('CorrectCFO', false));
+            testCase.verifyTrue(isnan(r.cfo_hz));
+            testCase.verifyEqual(r.lock_iterations, 0);
+            testCase.verifyFalse(r.lock_converged);
+        end
+
         function testEVMInternalConsistency(testCase)
             % evm() called directly must match demod() output for same data.
             signal = fixtures.qpskSignal(1e6, 4096, 25, 0);
