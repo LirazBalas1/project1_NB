@@ -1,0 +1,16 @@
+# MATLAB autosaves and binaries
+*.asv
+*.mex*
+*.slxc
+
+# Generated sample data (regenerate via tests/+fixtures/generate.m)
+sample_data/*.bin
+sample_data/*.dat
+sample_data/*.csv
+sample_data/*.txt
+sample_data/*.mat
+sample_data/*.hex
+
+# OS
+.DS_Store
+Thumbs.db
