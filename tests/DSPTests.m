@@ -133,6 +133,81 @@ classdef DSPTests < matlab.unittest.TestCase
             testCase.verifyEqual(numel(spec.f), 4001);
         end
 
+        function testParabolicPeakOnExactBin(testCase)
+            % Symmetric parabola → fractional offset ≈ 0.
+            mag = [0.1; 0.5; 1.0; 0.5; 0.1];
+            delta = vsa_app.dsp.parabolicPeak(mag, 3);
+            testCase.verifyEqual(delta, 0, 'AbsTol', 1e-9);
+        end
+
+        function testParabolicPeakHalfBinOffset(testCase)
+            % Tone deliberately placed at a non-integer bin: parabolic interp
+            % of an FFT magnitude must recover the fractional offset.
+            fs = 1e6; N = 4096;
+            kFrac = 0.37;
+            kBase = 137;
+            f0 = (kBase + kFrac) * fs / N;
+            n  = (0:N-1).';
+            x  = exp(1j * 2*pi*f0/fs * n);
+            X  = fft(x);                       % no window — main lobe is sinc
+            mag = abs(X);
+            [~, k] = max(mag);
+            delta = vsa_app.dsp.parabolicPeak(mag, k);
+            % Expect roughly 0.37 — sinc-leakage parabolic-fit error <0.05 bin.
+            testCase.verifyEqual(delta, kFrac, 'AbsTol', 0.1);
+        end
+
+        function testCZTMatchesFFTWhenSpanFull(testCase)
+            % CZT over [0, fs) at M=N points must match raw fft(x).
+            fs = 1e6; N = 512;
+            rng(2);
+            x = (randn(N,1) + 1j*randn(N,1)) / sqrt(2);
+            Xfft = fft(x);
+            Xczt = vsa_app.dsp.czt(x, N, fs, 0, fs);
+            testCase.verifyEqual(Xczt, Xfft, 'AbsTol', 1e-8);
+        end
+
+        function testAdaptiveSpectrum_SubBinPeak(testCase)
+            % Off-bin tone — adaptive zoom must locate it well below RBW.
+            fs = 1e6; N = 4096;
+            f0 = 100123.456;
+            n  = (0:N-1).';
+            iq = exp(1j * 2*pi*f0/fs * n);
+            signal = vsa_app.util.IQSignal(iq, fs);
+
+            res = vsa_app.dsp.adaptiveSpectrum(signal, ...
+                struct('NFFT', N, 'Tier', 'Advanced'));
+            testCase.verifyTrue(res.converged);
+            testCase.verifyLessThanOrEqual(res.zoom_iterations, 8);
+            testCase.verifyEqual(res.peakFreqHz, f0, 'AbsTol', 1.0);
+        end
+
+        function testAdaptiveSpectrum_TierWarning(testCase)
+            % NFFT_zoom that exceeds Essentials cap (65536) must emit a warning
+            % but not block — the call still returns a valid result.
+            fs = 1e6; N = 4096;
+            n  = (0:N-1).';
+            iq = exp(1j * 2*pi*100e3/fs * n);
+            signal = vsa_app.util.IQSignal(iq, fs);
+
+            opts = struct('NFFT', N, 'NFFT_zoom', 200000, 'Tier', 'Essentials');
+            testCase.verifyWarning( ...
+                @() vsa_app.dsp.adaptiveSpectrum(signal, opts), ...
+                'Tier:nfftExceeded');
+        end
+
+        function testAdaptiveSpectrum_NoiseOnlyDoesNotHang(testCase)
+            % Pure complex Gaussian — no real peak. Loop must terminate in
+            % bounded iterations.
+            fs = 1e6; N = 4096;
+            rng(7);
+            iq = (randn(N,1) + 1j*randn(N,1)) / sqrt(2);
+            signal = vsa_app.util.IQSignal(iq, fs);
+            res = vsa_app.dsp.adaptiveSpectrum(signal, ...
+                struct('NFFT', N, 'MaxZoomIters', 6, 'Tier', 'Advanced'));
+            testCase.verifyLessThanOrEqual(res.zoom_iterations, 6);
+        end
+
         function testSpectrogramShape(testCase)
             fs = 1e6; N = 16384; f0 = 100e3;
             n  = (0:N-1).';
